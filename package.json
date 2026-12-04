@@ -1,0 +1,11 @@
+{
+  "name": "buni-sf-kit-docs",
+  "private": true,
+  "description": "Builds the MQTT API reference page from docs/asyncapi.yaml",
+  "scripts": {
+    "api": "node scripts/build-api.cjs"
+  },
+  "devDependencies": {
+    "@asyncapi/generator": "^2.11.0"
+  }
+}

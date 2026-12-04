@@ -1,0 +1,84 @@
+site_url: https://keith-brian.github.io/buni-sf-kit-docs/
+site_name: Buni SF-Kit Firmware
+site_description: Gateway and node firmware for the Buni smart farming kit
+site_author: Keith Brian
+copyright: Buni SF-Kit · Angaza Elimu
+
+theme:
+  name: material
+  language: en
+  icon:
+    logo: material/sprout
+  favicon: assets/favicon.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: light green
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: light green
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - navigation.tracking
+    - toc.follow
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - content.tabs.link
+
+extra_css:
+  - assets/extra.css
+
+nav:
+  - Home: index.md
+  - Hardware: hardware.md
+  - Gateway firmware:
+      - gateway/index.md
+      - Irrigation: gateway/irrigation.md
+  - Node firmware: node.md
+  - Protocols:
+      - LoRa link: protocols/lora.md
+      - MQTT interface: protocols/mqtt.md
+      - MQTT API reference: protocols/api-reference.md
+  - Configuration: configuration.md
+  - Build and test: build-and-test.md
+  - Open items: open-items.md
+  - Changelog: changelog.md
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format

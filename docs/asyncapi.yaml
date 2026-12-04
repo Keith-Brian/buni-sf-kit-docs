@@ -1,0 +1,649 @@
+asyncapi: 3.1.0
+
+info:
+  title: Buni SF-Kit Gateway MQTT API
+  version: 1.3.0
+  description: |
+    MQTT interface of the Buni SF-Kit gateway (firmware 1.3.0).
+
+    The gateway relays sensor readings from LoRa nodes to the cloud, and runs
+    irrigation commands from the backend on its valve and pump relays.
+
+    This document is written from the gateway's side: send means the gateway
+    publishes, receive means the gateway subscribes.
+
+    General rules:
+    - No message from the gateway carries a timestamp. The gateway has no wall
+      clock, so the backend stamps every message on receipt.
+    - Missing sensor values are left out of telemetry. They are never sent as
+      null or 0.
+    - Commands must be published with Retain off. Every command_id must be new:
+      a repeated id only gets its original ACK back, and nothing runs.
+    - The gateway ignores unknown fields in commands, and does not check
+      issued_at. The backend must not send stale commands, and must not
+      retry a START after an ACK timeout.
+
+    Firmware internals (pins, LoRa packet, pump interlock, build steps) are
+    documented in the firmware docs.
+  contact:
+    name: Keith Brian
+
+defaultContentType: application/json
+
+servers:
+  production:
+    host: mqtt-middlreware.v2.iot.angazaelimu.com:1883
+    protocol: mqtt
+    protocolVersion: 3.1.1
+    description: |
+      Plain MQTT over TCP, no TLS. The gateway connects over SIM800 GPRS with
+      client id = username = its device id (dev_809394).
+    security:
+      - $ref: '#/components/securitySchemes/userPassword'
+    bindings:
+      mqtt:
+        clientId: dev_809394
+        cleanSession: true
+        keepAlive: 60
+        lastWill:
+          topic: buni/v1/dev_809394/status
+          qos: 1
+          message: '{"v":1,"device_id":"dev_809394","online":false}'
+          retain: true
+        bindingVersion: 0.2.0
+
+channels:
+  telemetry:
+    address: devices/{nodeId}/telemetry
+    title: Node telemetry
+    description: One message per sensor node reading. Each node is its own device on the platform.
+    parameters:
+      nodeId:
+        $ref: '#/components/parameters/nodeId'
+    messages:
+      telemetry:
+        $ref: '#/components/messages/telemetry'
+
+  command:
+    address: buni/v1/{deviceId}/cmd
+    title: Irrigation commands
+    description: START and STOP commands from the backend. Publish with Retain off.
+    parameters:
+      deviceId:
+        $ref: '#/components/parameters/deviceId'
+    messages:
+      start:
+        $ref: '#/components/messages/startCommand'
+      stop:
+        $ref: '#/components/messages/stopCommand'
+
+  ack:
+    address: buni/v1/{deviceId}/ack
+    title: Command acknowledgements
+    description: One ACK per command, matched by command_id. Broken JSON or a missing command_id gets no ACK.
+    parameters:
+      deviceId:
+        $ref: '#/components/parameters/deviceId'
+    messages:
+      ack:
+        $ref: '#/components/messages/ack'
+
+  state:
+    address: buni/v1/{deviceId}/state
+    title: Irrigation state
+    description: Published retained on every change, every 30 s while running, and once on every connect.
+    parameters:
+      deviceId:
+        $ref: '#/components/parameters/deviceId'
+    messages:
+      state:
+        $ref: '#/components/messages/state'
+
+  status:
+    address: buni/v1/{deviceId}/status
+    title: Gateway online status
+    description: Published retained as online on connect. The broker publishes the Last Will (online false) if the gateway drops without a clean disconnect.
+    parameters:
+      deviceId:
+        $ref: '#/components/parameters/deviceId'
+    messages:
+      status:
+        $ref: '#/components/messages/status'
+
+operations:
+  sendTelemetry:
+    action: send
+    channel:
+      $ref: '#/channels/telemetry'
+    summary: Upload one node reading.
+    description: Readings received while offline are buffered (up to 20) and sent after reconnecting. The oldest is dropped when the buffer is full.
+    bindings:
+      mqtt:
+        qos: 0
+        retain: false
+        bindingVersion: 0.2.0
+    messages:
+      - $ref: '#/channels/telemetry/messages/telemetry'
+
+  receiveCommand:
+    action: receive
+    channel:
+      $ref: '#/channels/command'
+    summary: Receive a START or STOP from the backend.
+    description: |
+      The whole command is validated before any relay moves. The first failed
+      check decides the ACK error. A START received while another is running
+      replaces it.
+    bindings:
+      mqtt:
+        qos: 1
+        bindingVersion: 0.2.0
+    messages:
+      - $ref: '#/channels/command/messages/start'
+      - $ref: '#/channels/command/messages/stop'
+    reply:
+      channel:
+        $ref: '#/channels/ack'
+      messages:
+        - $ref: '#/channels/ack/messages/ack'
+
+  sendState:
+    action: send
+    channel:
+      $ref: '#/channels/state'
+    summary: Report the irrigation state and relay outputs.
+    bindings:
+      mqtt:
+        qos: 0
+        retain: true
+        bindingVersion: 0.2.0
+    messages:
+      - $ref: '#/channels/state/messages/state'
+
+  sendStatus:
+    action: send
+    channel:
+      $ref: '#/channels/status'
+    summary: Announce that the gateway is online.
+    bindings:
+      mqtt:
+        qos: 0
+        retain: true
+        bindingVersion: 0.2.0
+    messages:
+      - $ref: '#/channels/status/messages/status'
+
+components:
+  securitySchemes:
+    userPassword:
+      type: userPassword
+      description: MQTT username and password. The gateway uses its device id as the username.
+
+  parameters:
+    nodeId:
+      description: The node's numeric device id on the cloud platform (NODE_CLOUD_ID in the node firmware).
+      examples:
+        - '115057'
+    deviceId:
+      description: The gateway's device id (GWAY_DEVICE_ID in the gateway firmware).
+      examples:
+        - dev_809394
+
+  messages:
+    telemetry:
+      name: telemetry
+      title: Node reading
+      summary: Sensor values from one node, relayed by the gateway.
+      payload:
+        $ref: '#/components/schemas/Telemetry'
+      examples:
+        - name: allSensors
+          summary: Every sensor read successfully
+          payload:
+            v: 1
+            device_id: '115057'
+            user_defined_id: SCTN-B1-MD
+            source: '115057'
+            project_id: 478471
+            user_id: 433385
+            boot: 14
+            seq: 1042
+            rssi: -72
+            battery_voltage: 12.4
+            battery_charge_level: 88
+            battery_charging_state: charging
+            solar_voltage: 18.2
+            solar_charge_level: 95
+            temperature: 23.5
+            humidity: 68.2
+            soil_moisture: 72.4
+            soil_temperature: 19.8
+            soil_ph: 6.4
+            ambient_light: 480
+            npk_n: 14
+            npk_p: 10
+            npk_k: 12
+            tds: 115
+        - name: soilProbeAndAht10Failed
+          summary: Soil probe and AHT10 failed, so their keys are left out
+          payload:
+            v: 1
+            device_id: '115057'
+            user_defined_id: SCTN-B1-MD
+            source: '115057'
+            project_id: 478471
+            user_id: 433385
+            boot: 14
+            seq: 1043
+            rssi: -91
+            battery_voltage: 3.62
+            battery_charge_level: 52
+            battery_charging_state: discharging
+            solar_voltage: 0.31
+            solar_charge_level: 6
+            ambient_light: 2
+
+    startCommand:
+      name: start
+      title: START
+      summary: Run up to 8 valve steps in order.
+      correlationId:
+        $ref: '#/components/correlationIds/commandId'
+      payload:
+        $ref: '#/components/schemas/StartCommand'
+      examples:
+        - name: twoValves
+          summary: V1 then V2, 10 s each, no gap
+          payload:
+            v: 1
+            command_id: cmd_single_relay_01
+            command: START
+            steps:
+              - station_id: stn_01
+                terminal: V1
+                runtime_s: 10
+              - station_id: stn_02
+                terminal: V2
+                runtime_s: 10
+            gap_s: 0
+            issued_at: '2026-10-12T10:00:00Z'
+
+    stopCommand:
+      name: stop
+      title: STOP
+      summary: Stop any running sequence. Accepted while idle too.
+      correlationId:
+        $ref: '#/components/correlationIds/commandId'
+      payload:
+        $ref: '#/components/schemas/StopCommand'
+      examples:
+        - name: userStop
+          payload:
+            v: 1
+            command_id: cmd_fpk77f
+            command: STOP
+            reason: user_stop
+            issued_at: '2026-10-19T16:51:48.007+03:00'
+
+    ack:
+      name: ack
+      title: ACK
+      summary: Accepted or rejected, for every command that has a command_id.
+      correlationId:
+        $ref: '#/components/correlationIds/commandId'
+      payload:
+        $ref: '#/components/schemas/Ack'
+      examples:
+        - name: accepted
+          payload:
+            v: 1
+            device_id: dev_809394
+            command_id: cmd_single_relay_01
+            status: accepted
+        - name: rejected
+          payload:
+            v: 1
+            device_id: dev_809394
+            command_id: cmd_x
+            status: rejected
+            error: UNKNOWN_TERMINAL
+
+    state:
+      name: state
+      title: Irrigation state
+      payload:
+        $ref: '#/components/schemas/State'
+      examples:
+        - name: running
+          payload:
+            v: 1
+            device_id: dev_809394
+            state: running
+            station_id: stn_01
+            terminal: V1
+            remaining_s: 10
+            step: 1
+            steps_total: 2
+            sequence_remaining_s: 20
+            last_command_id: cmd_single_relay_01
+            outputs: { V1: 1, V2: 0, V3: 0, V4: 0, P1: 1 }
+        - name: idleAfterRun
+          payload:
+            v: 1
+            device_id: dev_809394
+            state: idle
+            last_command_id: cmd_single_relay_01
+            last_stop_reason: timer_expired
+            outputs: { V1: 0, V2: 0, V3: 0, V4: 0, P1: 0 }
+
+    status:
+      name: status
+      title: Online status
+      payload:
+        $ref: '#/components/schemas/Status'
+      examples:
+        - name: online
+          payload:
+            v: 1
+            device_id: dev_809394
+            online: true
+            firmware_version: 1.3.0
+        - name: lastWill
+          summary: Published by the broker when the gateway drops off
+          payload:
+            v: 1
+            device_id: dev_809394
+            online: false
+
+  correlationIds:
+    commandId:
+      description: The ACK carries the same command_id as the command it answers.
+      location: $message.payload#/command_id
+
+  schemas:
+    Version:
+      type: integer
+      enum: [1]
+      description: Payload format version.
+
+    CommandId:
+      type: string
+      minLength: 1
+      maxLength: 63
+      description: Unique per command. The gateway remembers the last 8 and answers a repeat with its original ACK only.
+
+    Terminal:
+      type: string
+      enum: [V1, V2, V3, V4]
+      description: |
+        Valve relay. The pump (P1) is controlled by the firmware only and is
+        rejected here with UNKNOWN_TERMINAL.
+
+    Step:
+      type: object
+      required: [station_id, terminal, runtime_s]
+      properties:
+        station_id:
+          type: string
+          minLength: 1
+          maxLength: 23
+          description: Backend station id, echoed in state messages. Missing, empty or too long gives BAD_PAYLOAD.
+        terminal:
+          $ref: '#/components/schemas/Terminal'
+        runtime_s:
+          type: integer
+          minimum: 1
+          maximum: 3600
+          description: |
+            Seconds this valve stays open. Must be a whole number, otherwise
+            INVALID_RUNTIME. With a pump, the pump start and stop waits (about
+            1 s each) count inside this time.
+
+    StartCommand:
+      type: object
+      required: [v, command_id, command, steps]
+      description: |
+        Validation order: version and command, then steps (count, gap, each
+        step's station_id, terminal and runtime_s), then the total. Runtimes plus
+        gaps must not exceed 14400 s (4 h), otherwise SEQUENCE_TOO_LONG.
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        command_id:
+          $ref: '#/components/schemas/CommandId'
+        command:
+          type: string
+          enum: [START]
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: Empty gives BAD_PAYLOAD. More than 8 gives SEQUENCE_TOO_LONG.
+          items:
+            $ref: '#/components/schemas/Step'
+        gap_s:
+          type: integer
+          minimum: 0
+          maximum: 300
+          default: 0
+          description: Seconds with every relay off between steps. 0 switches straight to the next valve.
+        issued_at:
+          type: string
+          format: date-time
+          description: Accepted but not checked by the gateway.
+
+    StopCommand:
+      type: object
+      required: [v, command_id, command]
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        command_id:
+          $ref: '#/components/schemas/CommandId'
+        command:
+          type: string
+          enum: [STOP]
+        reason:
+          type: string
+          description: Accepted and ignored. The state still reports stop_command.
+          examples: [user_stop]
+        issued_at:
+          type: string
+          format: date-time
+          description: Accepted but not checked by the gateway.
+
+    Ack:
+      type: object
+      required: [v, device_id, command_id, status]
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        device_id:
+          type: string
+          examples: [dev_809394]
+        command_id:
+          $ref: '#/components/schemas/CommandId'
+        status:
+          type: string
+          enum: [accepted, rejected]
+        error:
+          type: string
+          description: Present only when status is rejected.
+          enum:
+            - BAD_PAYLOAD
+            - UNKNOWN_TERMINAL
+            - INVALID_RUNTIME
+            - SEQUENCE_TOO_LONG
+            - HARDWARE_FAULT
+
+    Outputs:
+      type: object
+      description: Relay outputs, 1 = on. P1 is the pump, always 0 when the gateway has no pump.
+      required: [V1, V2, V3, V4, P1]
+      properties:
+        V1: { type: integer, enum: [0, 1] }
+        V2: { type: integer, enum: [0, 1] }
+        V3: { type: integer, enum: [0, 1] }
+        V4: { type: integer, enum: [0, 1] }
+        P1: { type: integer, enum: [0, 1] }
+
+    State:
+      type: object
+      required: [v, device_id, state, outputs]
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        device_id:
+          type: string
+          examples: [dev_809394]
+        state:
+          type: string
+          enum: [idle, running, transitioning, fault]
+          description: transitioning is a gap between steps. fault means the relay expander stopped answering.
+        station_id:
+          type: string
+          description: Present while running.
+        terminal:
+          $ref: '#/components/schemas/Terminal'
+        remaining_s:
+          type: integer
+          minimum: 0
+          description: Seconds left in the current step, or in the gap while transitioning.
+        step:
+          type: integer
+          minimum: 1
+          description: Current step, 1-based. While transitioning, the upcoming step.
+        steps_total:
+          type: integer
+          minimum: 1
+          maximum: 8
+        sequence_remaining_s:
+          type: integer
+          minimum: 0
+          description: Seconds until the whole sequence ends, gaps included.
+        last_command_id:
+          type: string
+          description: The last accepted command. Absent after a reboot until a command arrives.
+        last_stop_reason:
+          type: string
+          enum: [timer_expired, stop_command, fault, reboot]
+          description: Present when idle or in fault.
+        outputs:
+          $ref: '#/components/schemas/Outputs'
+
+    Status:
+      type: object
+      required: [v, device_id, online]
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        device_id:
+          type: string
+          examples: [dev_809394]
+        online:
+          type: boolean
+        firmware_version:
+          type: string
+          description: Present when online is true.
+          examples: [1.3.0]
+
+    Percent:
+      type: integer
+      minimum: 0
+      maximum: 100
+
+    Telemetry:
+      type: object
+      description: |
+        Sensor keys are present only when the node read that sensor
+        successfully. Fields always appear in the order listed here.
+      required: [v, device_id, user_defined_id, source, project_id, user_id, boot, seq, rssi]
+      properties:
+        v:
+          $ref: '#/components/schemas/Version'
+        device_id:
+          type: string
+          pattern: '^[0-9]+$'
+          description: The node's platform id, as a string. Same value as nodeId in the topic.
+          examples: ['115057']
+        user_defined_id:
+          type: string
+          maxLength: 15
+          pattern: '^[A-Za-z0-9._-]*$'
+          description: The node's label. Characters outside this set are replaced with underscores.
+          examples: [SCTN-B1-MD]
+        source:
+          type: string
+          pattern: '^[0-9]+$'
+          description: Same as device_id.
+        project_id:
+          type: integer
+          examples: [478471]
+        user_id:
+          type: integer
+          examples: [433385]
+        boot:
+          type: integer
+          minimum: 1
+          description: Gateway reset counter, stored in flash. With seq, lets the backend drop duplicates.
+        seq:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: Reading counter since the gateway booted. Wraps to 0 after 65535.
+        rssi:
+          type: integer
+          description: LoRa signal strength of this node's packet at the gateway, in dBm.
+          examples: [-72]
+        battery_voltage:
+          type: number
+          description: Volts, 2 decimal places.
+        battery_charge_level:
+          $ref: '#/components/schemas/Percent'
+        battery_charging_state:
+          type: string
+          enum: [charging, discharging, full]
+          description: Worked out from the solar and battery voltages.
+        solar_voltage:
+          type: number
+          description: Volts, 2 decimal places.
+        solar_charge_level:
+          $ref: '#/components/schemas/Percent'
+        temperature:
+          type: number
+          description: Air temperature, °C (AHT10).
+        humidity:
+          type: number
+          description: Relative humidity, % (AHT10).
+        soil_moisture:
+          type: number
+          description: Soil moisture, %.
+        soil_temperature:
+          type: number
+          description: Soil temperature, °C.
+        soil_ph:
+          type: number
+          description: Soil pH.
+        ambient_light:
+          type: number
+          description: Light level as a percentage of the sensor's range (TEMT6000). Not lux.
+        npk_n:
+          type: integer
+          minimum: 0
+          maximum: 65534
+          description: Nitrogen, mg/kg.
+        npk_p:
+          type: integer
+          minimum: 0
+          maximum: 65534
+          description: Phosphorus, mg/kg.
+        npk_k:
+          type: integer
+          minimum: 0
+          maximum: 65534
+          description: Potassium, mg/kg.
+        tds:
+          type: integer
+          minimum: 0
+          maximum: 65534
+          description: Total dissolved solids, ppm (soil EC × 0.5).

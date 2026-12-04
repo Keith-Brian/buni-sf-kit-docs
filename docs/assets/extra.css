@@ -1,0 +1,17 @@
+/* Wider content area for the large reference tables */
+.md-grid { max-width: 1320px; }
+
+/* Keep long code-like values in tables from forcing a scrollbar */
+.md-typeset table:not([class]) td code { word-break: break-word; }
+
+/* Slightly tighter tables */
+.md-typeset table:not([class]) { font-size: 0.68rem; }
+
+/* Embedded AsyncAPI reference */
+.md-typeset iframe.api-frame {
+  width: 100%;
+  height: 80vh;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 6px;
+  background: #fff;
+}
